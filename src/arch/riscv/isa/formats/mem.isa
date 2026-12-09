@@ -680,7 +680,8 @@ def template StoreCtExecute {{
             auto timberv = mmu ? mmu->getTimberV() : nullptr;
             if (timberv && timberv->isTimberVActive()) {
                 auto prv = (PrivilegeMode)xc->readMiscReg(MISCREG_PRV);
-                uint8_t sec_level = timberv->getSecLevel();
+                uint64_t pc_tag = timberVTags().loadTag(xc->pcState().instAddr());
+                uint8_t sec_level = (pc_tag != TIMBV_T_NORMAL) ? 1 : 0;
                 uint64_t ntag = (uint64_t)((machInst >> 28) & 0x3);
 
                 if (sec_level != 1 && prv != PrivilegeMode::PRV_M) {
@@ -751,7 +752,8 @@ def template StoreCtInitiateAcc {{
             auto timberv = mmu ? mmu->getTimberV() : nullptr;
             if (timberv && timberv->isTimberVActive()) {
                 auto prv = (PrivilegeMode)xc->readMiscReg(MISCREG_PRV);
-                uint8_t sec_level = timberv->getSecLevel();
+                uint64_t pc_tag = timberVTags().loadTag(xc->pcState().instAddr());
+                uint8_t sec_level = (pc_tag != TIMBV_T_NORMAL) ? 1 : 0;
                 uint64_t ntag = (uint64_t)((machInst >> 28) & 0x3);
 
                 if (sec_level != 1 && prv != PrivilegeMode::PRV_M) {
@@ -816,7 +818,7 @@ def format StoreCt(memacc_code, ea_code={{EA = rvSext(Rs1 + offset);}},
         mem_flags=[], inst_flags=[]) {{
     (header_output, decoder_output, decode_block, exec_output) = \
         LoadStoreBase(name, Name, offset_code, ea_code, memacc_code, mem_flags,
-        inst_flags, 'Store', exec_template_base='StoreCt')
+        inst_flags + ['IsNonSpeculative'], 'Store', exec_template_base='StoreCt')
 }};
 
 def format CBMOp(memacc_code, ea_code={{EA = rvSext(Rs1);}},

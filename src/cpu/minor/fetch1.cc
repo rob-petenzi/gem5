@@ -42,6 +42,7 @@
 #include <sstream>
 
 #include "arch/generic/decoder.hh"
+#include "arch/riscv/mmu.hh"
 #include "base/cast.hh"
 #include "base/compiler.hh"
 #include "base/logging.hh"
@@ -593,6 +594,12 @@ Fetch1::evaluate()
         /* Are we changing stream?  Look to the Execute branches first, then
          * to predicted changes of stream from Fetch2 */
         if (execute_branch.isStreamChange()) {
+            if (auto *rv_mmu = dynamic_cast<RiscvISA::MMU *>(
+                    cpu.threads[execute_branch.threadId]->mmu)) {
+                if (auto *tv = rv_mmu->getTimberV()) {
+                    tv->syncFetchSecLevel();
+                }
+            }
             if (thread.state == FetchHalted) {
                 DPRINTF(Fetch, "Halted, ignoring branch: %s\n", execute_branch);
             } else {
@@ -627,6 +634,12 @@ Fetch1::evaluate()
             if (fetchInfo[execute_branch.threadId].state == FetchHalted) {
                 DPRINTF(Fetch, "Halted, ignoring branch: %s\n", execute_branch);
             } else {
+                if (auto *rv_mmu = dynamic_cast<RiscvISA::MMU *>(
+                        cpu.threads[execute_branch.threadId]->mmu)) {
+                    if (auto *tv = rv_mmu->getTimberV()) {
+                        tv->syncFetchSecLevel();
+                    }
+                }
                 changeStream(execute_branch);
             }
         }

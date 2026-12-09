@@ -21,6 +21,8 @@ namespace RiscvISA
 TimberV::TimberV(const Params &params)
     : SimObject(params),
       secLevel(0),
+      fetchSecLevel(0),
+      commitTracked(false),
       mtstatus(0),
       currentTtcbPtr(0)
 {
@@ -30,9 +32,26 @@ void
 TimberV::reset()
 {
     secLevel = 0;
+    fetchSecLevel = 0;
+    commitTracked = false;
     mtstatus = 0;
     currentTtcbPtr = 0;
     timberVTags().reset();
+}
+
+void
+TimberV::commitInstruction(Addr pc, ThreadContext *tc)
+{
+    commitTracked = true;
+    if (!isTimberVActive() || !tc) {
+        return;
+    }
+    auto pmode = (PrivilegeMode)tc->readMiscRegNoEffect(MISCREG_PRV);
+    if (pmode == PrivilegeMode::PRV_M) {
+        return;
+    }
+    uint64_t tag = timberVTags().loadTag(pc);
+    trustedModeswitch(pc, pmode, tag, tc);
 }
 
 bool
@@ -47,7 +66,10 @@ TimberV::trustedModeswitch(Addr paddr, PrivilegeMode pmode, uint64_t tag,
                     return false;
                 }
             }
-            setSecLevel(1);
+            secLevel = 1;
+            if (!commitTracked) {
+                fetchSecLevel = 1;
+            }
             inform("Timber-V: Domain Modeswitch to TRUSTED (secLevel=1, TU-mode) @ %#x\n", paddr);
             if (tc) {
                 tc->setMiscRegNoEffect(MISCREG_MTSTATUS, getMtstatus());
@@ -59,7 +81,10 @@ TimberV::trustedModeswitch(Addr paddr, PrivilegeMode pmode, uint64_t tag,
             }
         }
     } else if (secLevel == 1 && tag == TIMBV_T_NORMAL) {
-        setSecLevel(0);
+        secLevel = 0;
+        if (!commitTracked) {
+            fetchSecLevel = 0;
+        }
         inform("Timber-V: Domain Modeswitch to NORMAL (secLevel=0, UN-mode) @ %#x\n", paddr);
         if (tc) {
             tc->setMiscRegNoEffect(MISCREG_MTSTATUS, getMtstatus());
@@ -87,23 +112,39 @@ TimberV::checkAccess(const RequestPtr &req, BaseMMU::Mode mode,
     if (mode == BaseMMU::Execute) {
         Addr paddr = req->getPaddr();
         if (isTimberVActive()) {
-            if (!timberVTags().checkAccess(paddr, (uint8_t)pmode, secLevel, TIMBV_FETCH)) {
+            if (!timberVTags().checkAccess(paddr, (uint8_t)pmode, fetchSecLevel, TIMBV_FETCH)) {
                 return std::make_shared<TagMismatchFault>(fault_vaddr);
             }
         }
         uint64_t tag = timberVTags().loadTag(paddr);
-        if (!trustedModeswitch(paddr, pmode, tag, tc)) {
-            return std::make_shared<TagMismatchFault>(fault_vaddr);
+        if (commitTracked) {
+            if (fetchSecLevel == 0 && tag == TIMBV_T_CALLABLE) {
+                if (pmode == PrivilegeMode::PRV_U && !isUtRunnable()) {
+                    return std::make_shared<TagMismatchFault>(fault_vaddr);
+                }
+                fetchSecLevel = 1;
+            } else if (fetchSecLevel == 1 && tag == TIMBV_T_NORMAL) {
+                fetchSecLevel = 0;
+            }
+        } else {
+            if (!trustedModeswitch(paddr, pmode, tag, tc)) {
+                return std::make_shared<TagMismatchFault>(fault_vaddr);
+            }
         }
     }
 
     // Table III: Global Tag Isolation Policy for Load and Store
     if (mode != BaseMMU::Execute && isTimberVActive()) {
+        uint8_t eff_sec = secLevel;
+        if (tc) {
+            uint64_t pc_tag = timberVTags().loadTag(tc->pcState().instAddr());
+            eff_sec = (pc_tag != TIMBV_T_NORMAL) ? 1 : 0;
+        }
         int accType = (mode == BaseMMU::Read) ? TIMBV_LOAD : TIMBV_STORE;
         Addr start = req->getPaddr();
         Addr end = req->getPaddr() + (req->getSize() ? req->getSize() - 1 : 0);
         for (Addr a = start; ; a += TIMBV_TAG_GRANULARITY) {
-            if (!timberVTags().checkAccess(a, (uint8_t)pmode, secLevel, accType)) {
+            if (!timberVTags().checkAccess(a, (uint8_t)pmode, eff_sec, accType)) {
                 return std::make_shared<TagMismatchFault>(fault_vaddr);
             }
             if ((a / TIMBV_TAG_GRANULARITY) == (end / TIMBV_TAG_GRANULARITY))

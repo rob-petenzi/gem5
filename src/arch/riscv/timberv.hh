@@ -37,7 +37,14 @@ class TimberV : public SimObject
     static constexpr uint64_t TSTATUS_UI = 0x00020000; // UT Interrupted
 
     uint8_t getSecLevel() const { return secLevel; }
-    void setSecLevel(uint8_t s) { secLevel = s ? 1 : 0; }
+    void setSecLevel(uint8_t s)
+    {
+        secLevel = s ? 1 : 0;
+        fetchSecLevel = secLevel;
+    }
+
+    void syncFetchSecLevel() { fetchSecLevel = secLevel; }
+    void commitInstruction(Addr pc, ThreadContext *tc);
 
     uint64_t getMtstatus() const
     {
@@ -84,6 +91,8 @@ class TimberV : public SimObject
     Fault createAccessFault(Addr vaddr, BaseMMU::Mode mode);
 
     uint8_t secLevel;
+    uint8_t fetchSecLevel;
+    bool commitTracked;
     uint64_t mtstatus;
     Addr currentTtcbPtr;
 };

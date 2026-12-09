@@ -39,6 +39,7 @@
 
 #include <functional>
 
+#include "arch/riscv/mmu.hh"
 #include "cpu/minor/cpu.hh"
 #include "cpu/minor/exec_context.hh"
 #include "cpu/minor/fetch1.hh"
@@ -743,7 +744,8 @@ Execute::issue(ThreadID thread_id)
                                         *inst, inst->instToWaitFor);
                                 }
 
-                                inst->canEarlyIssue = true;
+                                inst->canEarlyIssue =
+                                    !inst->staticInst->isNonSpeculative();
                             }
                             /* Also queue this instruction in the memory ref
                              *  queue to ensure in-order issue to the LSQ */
@@ -874,6 +876,12 @@ Execute::doInstCommitAccounting(MinorDynInstPtr inst)
     const ThreadID tid = inst->id.threadId;
     MinorThread *thread = cpu.threads[tid];
     const bool in_user_mode = thread->getIsaPtr()->inUserMode();
+
+    if (auto *rv_mmu = dynamic_cast<RiscvISA::MMU *>(thread->mmu)) {
+        if (auto *tv = rv_mmu->getTimberV()) {
+            tv->commitInstruction(inst->pc->instAddr(), cpu.getContext(tid));
+        }
+    }
 
     /* Increment the many and various inst and op counts in the
      *  thread and system */
